@@ -41,3 +41,20 @@ jobs:
             "dist/Caretify.exe" `
             --title "Caretify ${{ github.ref_name }}" `
             --generate-notes
+
+  mac:
+    needs: release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: bash mac/build.sh "${{ github.ref_name }}"
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp mac/dist/Caretify-mac.zip "Caretify-${{ github.ref_name }}-mac.zip"
+          gh release upload "${{ github.ref_name }}" "Caretify-${{ github.ref_name }}-mac.zip" \
+            --repo "${{ github.repository }}"
