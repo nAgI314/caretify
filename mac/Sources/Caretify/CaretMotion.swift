@@ -80,6 +80,9 @@ final class CaretMotion {
         return current(now: now)
     }
 
+    /// 表示をOFFにしたときなど、演出の途中状態を捨てる。
+    func clear() { _ = reset() }
+
     private func reset() -> Scene {
         phase = .none
         last = nil

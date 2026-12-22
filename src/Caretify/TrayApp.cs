@@ -57,6 +57,13 @@ internal sealed class TrayApp : ApplicationContext
 
     private void Draw()
     {
+        if (!_settings.Enabled)
+        {
+            // 表示OFFのときは、消失の演出も出さない。再びONにしたら最初から始める。
+            _motion.Clear();
+            _overlay.Hide();
+            return;
+        }
         var now = _clock.Elapsed.TotalMilliseconds;
         var scene = _motion.Update(now, _tracker.Current, MotionOptions());
         if (scene.Phase == ScenePhase.None)

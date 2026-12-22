@@ -137,4 +137,14 @@ public sealed class MotionTests
         Assert.Equal(ScenePhase.Disappear, motion.Update(750, null, All).Phase);
         Assert.Equal(ScenePhase.Appear, motion.Update(800, Caret(200, 300), All).Phase);
     }
+
+    [Fact]
+    public void Clear_DropsRetainedSceneSoNoDisappearPlays()
+    {
+        var motion = new CaretMotion();
+        motion.Update(0, Caret(50, 60), All);
+        motion.Clear();
+        Assert.Equal(ScenePhase.None, motion.Update(10, null, All).Phase);
+        Assert.Equal(ScenePhase.None, motion.Update(500, null, All).Phase);
+    }
 }

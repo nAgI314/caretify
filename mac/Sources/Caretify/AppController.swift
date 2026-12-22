@@ -148,6 +148,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 動作
 
     private func draw() {
+        if !settings.enabled {
+            // 表示OFFのときは、消失の演出も出さない。再びONにしたら最初から始める。
+            motion.clear()
+            overlay.hide()
+            return
+        }
         let now = (ProcessInfo.processInfo.systemUptime - startTime) * 1000
         let scene = motion.update(now: now, caret: tracker.current, options: motionOptions())
         if scene.phase == .none {

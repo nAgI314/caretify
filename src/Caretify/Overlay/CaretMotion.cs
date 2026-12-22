@@ -68,6 +68,9 @@ internal sealed class CaretMotion
         return Current(now);
     }
 
+    /// <summary>表示をOFFにしたときなど、演出の途中状態を捨てる。</summary>
+    public void Clear() => Reset();
+
     private static Scene Hidden => new(ScenePhase.None, Rectangle.Empty, false, 0);
 
     private Scene Reset()
