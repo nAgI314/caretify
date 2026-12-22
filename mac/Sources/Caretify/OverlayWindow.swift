@@ -2,13 +2,13 @@ import AppKit
 
 private final class OverlayView: NSView {
     var image: CGImage?
-    var flipped = false
+    var mirrored = false
 
     override func draw(_ dirtyRect: NSRect) {
         guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
         context.clear(bounds)
         context.interpolationQuality = .high
-        if flipped {
+        if mirrored {
             context.translateBy(x: bounds.width, y: 0)
             context.scaleBy(x: -1, y: 1)
         }
@@ -44,7 +44,7 @@ final class OverlayWindow {
                            width: bounds.width, height: bounds.height)
         if shown?.bounds != bounds { window.setFrame(cocoa, display: false) }
         view.image = animation.frames[frame]
-        view.flipped = flipped
+        view.mirrored = flipped
         view.needsDisplay = true
         window.alphaValue = CGFloat(opacity) / 100
         if shown == nil { window.orderFrontRegardless() }
