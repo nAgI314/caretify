@@ -53,15 +53,13 @@ internal sealed class SettingsForm : Form
         AddWide(buttons);
 
         AddSlider("倍率(行の高さ比)", 5, 100, (int)Math.Round(settings.Scale * 10),
-            v => settings.Scale = v / 10.0, v => $"{v / 10.0:0.0}倍");
-        AddSlider("横の位置", -300, 300, settings.OffsetX, v => settings.OffsetX = v, v => $"{v}%");
-        AddSlider("縦の位置", -300, 300, settings.OffsetY, v => settings.OffsetY = v, v => $"{v}%");
-        AddSlider("不透明度", 10, 100, settings.Opacity, v => settings.Opacity = v, v => $"{v}%");
-        AddSlider("再生速度", 25, 400, settings.Speed, v => settings.Speed = v, v => $"{v}%");
+            v => settings.Scale = v / 10.0, divisor: 10, suffix: "倍");
+        AddSlider("横の位置", -300, 300, settings.OffsetX, v => settings.OffsetX = v);
+        AddSlider("縦の位置", -300, 300, settings.OffsetY, v => settings.OffsetY = v);
+        AddSlider("不透明度", 10, 100, settings.Opacity, v => settings.Opacity = v);
+        AddSlider("再生速度", 25, 400, settings.Speed, v => settings.Speed = v);
 
         AddWide(MakeCheck("同じ行で左へ動くとき、左右反転する", settings.FlipOnLeft, v => settings.FlipOnLeft = v));
-        AddWide(MakeCheck("上へ動くときジャンプし、下へ動くときは落ちてくる", settings.JumpOnVertical,
-            v => settings.JumpOnVertical = v));
         AddExtra("出てくるときのGIF", ExtraKind.Appear, () => settings.AppearEnabled, v => settings.AppearEnabled = v);
         AddExtra("消えるときのGIF", ExtraKind.Disappear, () => settings.DisappearEnabled,
             v => settings.DisappearEnabled = v);
@@ -158,20 +156,43 @@ internal sealed class SettingsForm : Form
         if (value is not null) _table.Controls.Add(value, 2, row);
     }
 
-    private void AddSlider(string title, int min, int max, int current, Action<int> apply, Func<int, string> format)
+    /// <summary>スライダーと数値入力欄を連動させる。値はスライダーの単位(整数)で扱い、表示は divisor で割る。</summary>
+    private void AddSlider(string title, int min, int max, int current, Action<int> apply,
+        int divisor = 1, string suffix = "%")
     {
         var slider = new TrackBar
         {
             Minimum = min, Maximum = max, Value = Math.Clamp(current, min, max), TickStyle = TickStyle.None,
             Width = 260, AutoSize = false, Height = 32,
         };
-        var value = new Label { Text = format(slider.Value), AutoSize = true, Anchor = AnchorStyles.Left };
+        var number = new NumericUpDown
+        {
+            Minimum = (decimal)min / divisor, Maximum = (decimal)max / divisor,
+            DecimalPlaces = divisor == 10 ? 1 : 0, Increment = 1m / divisor,
+            Value = (decimal)slider.Value / divisor, Width = 64,
+        };
+        var syncing = false;
         slider.ValueChanged += (_, _) =>
         {
             apply(slider.Value);
-            value.Text = format(slider.Value);
+            if (!syncing)
+            {
+                syncing = true;
+                number.Value = (decimal)slider.Value / divisor;
+                syncing = false;
+            }
             _actions.Changed();
         };
+        number.ValueChanged += (_, _) =>
+        {
+            if (syncing) return;
+            syncing = true;
+            slider.Value = Math.Clamp((int)Math.Round(number.Value * divisor), min, max);
+            syncing = false;
+        };
+        var unit = new Label { Text = suffix, AutoSize = true, Anchor = AnchorStyles.Left };
+        var value = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
+        value.Controls.AddRange([number, unit]);
         AddRow(title, slider, value);
     }
 

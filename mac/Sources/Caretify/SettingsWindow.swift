@@ -18,30 +18,60 @@ struct SettingsActions {
     var closed: () -> Void
 }
 
-/// スライダー1本ぶん。ターゲット/アクションの受け口を兼ねる。
+/// スライダー1本ぶんと、横に並ぶ数値入力欄。値は整数(スライダーの単位)で扱い、表示は divisor で割る。
 private final class SliderRow: NSObject {
     let slider: NSSlider
-    let valueLabel = NSTextField(labelWithString: "")
+    let field = NSTextField()
+    private let min: Int
+    private let max: Int
+    private let divisor: Int
     private let apply: (Int) -> Void
-    private let format: (Int) -> String
 
-    init(min: Int, max: Int, value: Int, apply: @escaping (Int) -> Void, format: @escaping (Int) -> String) {
+    init(min: Int, max: Int, value: Int, divisor: Int, apply: @escaping (Int) -> Void) {
         slider = NSSlider(value: Double(value), minValue: Double(min), maxValue: Double(max), target: nil, action: nil)
+        self.min = min
+        self.max = max
+        self.divisor = divisor
         self.apply = apply
-        self.format = format
         super.init()
         slider.target = self
-        slider.action = #selector(changed(_:))
+        slider.action = #selector(sliderChanged(_:))
         slider.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        valueLabel.stringValue = format(value)
-        valueLabel.alignment = .right
-        valueLabel.widthAnchor.constraint(equalToConstant: 56).isActive = true
+
+        field.alignment = .right
+        field.isEditable = true
+        field.isBezeled = true
+        field.bezelStyle = .squareBezel
+        field.widthAnchor.constraint(equalToConstant: 60).isActive = true
+        field.target = self
+        field.action = #selector(fieldChanged(_:))
+        // Enter だけでなく、欄から離れたときにも反映する。
+        (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = true
+        show(value)
     }
 
-    @objc private func changed(_ sender: NSSlider) {
+    private func show(_ value: Int) {
+        field.stringValue = divisor == 1 ? "\(value)" : String(format: "%.1f", Double(value) / Double(divisor))
+    }
+
+    @objc private func sliderChanged(_ sender: NSSlider) {
         let value = Int(sender.doubleValue.rounded())
         apply(value)
-        valueLabel.stringValue = format(value)
+        show(value)
+    }
+
+    @objc private func fieldChanged(_ sender: NSTextField) {
+        // 全角数字や読点まじりでも読めるようにして、読めなければ元の値に戻す。
+        let text = sender.stringValue.trimmingCharacters(in: .whitespaces)
+            .applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? sender.stringValue
+        guard let typed = Double(text), typed.isFinite else {
+            show(Int(slider.doubleValue.rounded()))
+            return
+        }
+        let value = Swift.min(Swift.max(Int((typed * Double(divisor)).rounded()), min), max)
+        slider.doubleValue = Double(value)
+        apply(value)
+        show(value)
     }
 }
 
@@ -168,17 +198,14 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let sample = NSButton(title: "サンプルに戻す", target: self, action: #selector(resetGif))
         stack.addArrangedSubview(NSStackView(views: [choose, sample]))
 
-        addSlider(stack, "倍率(行の高さ比)", 5, 100, Int((settings.scale * 10).rounded()),
-                  { settings.scale = Double($0) / 10 }, { String(format: "%.1f倍", Double($0) / 10) })
-        addSlider(stack, "横の位置", -300, 300, settings.offsetX, { settings.offsetX = $0 }, { "\($0)%" })
-        addSlider(stack, "縦の位置", -300, 300, settings.offsetY, { settings.offsetY = $0 }, { "\($0)%" })
-        addSlider(stack, "不透明度", 10, 100, settings.opacity, { settings.opacity = $0 }, { "\($0)%" })
-        addSlider(stack, "再生速度", 25, 400, settings.speed, { settings.speed = $0 }, { "\($0)%" })
+        addSlider(stack, "倍率(行の高さ比)", 5, 100, Int((settings.scale * 10).rounded()), divisor: 10, suffix: "倍",
+                  { settings.scale = Double($0) / 10 })
+        addSlider(stack, "横の位置", -300, 300, settings.offsetX, { settings.offsetX = $0 })
+        addSlider(stack, "縦の位置", -300, 300, settings.offsetY, { settings.offsetY = $0 })
+        addSlider(stack, "不透明度", 10, 100, settings.opacity, { settings.opacity = $0 })
+        addSlider(stack, "再生速度", 25, 400, settings.speed, { settings.speed = $0 })
 
         addCheck(stack, "同じ行で左へ動くとき、左右反転する", settings.flipOnLeft) { settings.flipOnLeft = $0 }
-        addCheck(stack, "上へ動くときジャンプし、下へ動くときは落ちてくる", settings.jumpOnVertical) {
-            settings.jumpOnVertical = $0
-        }
         addExtra(stack, "出てくるときのGIF", .appear, { settings.appearEnabled }, { settings.appearEnabled = $0 })
         addExtra(stack, "消えるときのGIF", .disappear, { settings.disappearEnabled }, { settings.disappearEnabled = $0 })
 
@@ -287,15 +314,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     private func addSlider(_ stack: NSStackView, _ title: String, _ min: Int, _ max: Int, _ value: Int,
-                           _ apply: @escaping (Int) -> Void, _ format: @escaping (Int) -> String) {
-        let row = SliderRow(min: min, max: max, value: value, apply: { [weak self] in
+                           divisor: Int = 1, suffix: String = "%", _ apply: @escaping (Int) -> Void) {
+        let row = SliderRow(min: min, max: max, value: value, divisor: divisor, apply: { [weak self] in
             apply($0)
             self?.actions.changed()
-        }, format: format)
+        })
         rows.append(row)
         let label = NSTextField(labelWithString: title)
         label.widthAnchor.constraint(equalToConstant: 130).isActive = true
-        stack.addArrangedSubview(NSStackView(views: [label, row.slider, row.valueLabel]))
+        stack.addArrangedSubview(NSStackView(views: [label, row.slider, row.field, NSTextField(labelWithString: suffix)]))
     }
 
     @objc private func enabledToggled() {

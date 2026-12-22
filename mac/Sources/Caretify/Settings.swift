@@ -14,8 +14,6 @@ final class AppSettings: Codable {
     var speed = 100
     /// 同じ行でカレットが左へ動くとき、GIFを左右反転する。
     var flipOnLeft = true
-    /// カレットが上へ動くときジャンプし、下へ動くときは落ちてくる。
-    var jumpOnVertical = true
     var appearEnabled = false
     /// カレットが現れるときのGIF(設定フォルダ内のファイル名)。
     var appearGifFile: String?
@@ -27,7 +25,7 @@ final class AppSettings: Codable {
 
     enum CodingKeys: String, CodingKey {
         case enabled, gifFile, scale, offsetX, offsetY, opacity, speed, hotkeyModifiers, hotkeyKey, hotkeyLabel
-        case flipOnLeft, jumpOnVertical, appearEnabled, appearGifFile, disappearEnabled, disappearGifFile
+        case flipOnLeft, appearEnabled, appearGifFile, disappearEnabled, disappearGifFile
     }
 
     init() {}
@@ -42,7 +40,6 @@ final class AppSettings: Codable {
         opacity = try c.decodeIfPresent(Int.self, forKey: .opacity) ?? opacity
         speed = try c.decodeIfPresent(Int.self, forKey: .speed) ?? speed
         flipOnLeft = try c.decodeIfPresent(Bool.self, forKey: .flipOnLeft) ?? flipOnLeft
-        jumpOnVertical = try c.decodeIfPresent(Bool.self, forKey: .jumpOnVertical) ?? jumpOnVertical
         appearEnabled = try c.decodeIfPresent(Bool.self, forKey: .appearEnabled) ?? appearEnabled
         appearGifFile = try c.decodeIfPresent(String.self, forKey: .appearGifFile)
         disappearEnabled = try c.decodeIfPresent(Bool.self, forKey: .disappearEnabled) ?? disappearEnabled

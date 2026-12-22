@@ -81,7 +81,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private MotionOptions MotionOptions() => new(
         _settings.FlipOnLeft,
-        _settings.JumpOnVertical,
+        false, // 上下のジャンプ/落下は一旦なし(CaretMotion には実装が残っている)
         _settings.AppearEnabled && _appear is { } a ? a.TotalMilliseconds * 100 / _settings.Speed : null,
         _settings.DisappearEnabled && _disappear is { } d ? d.TotalMilliseconds * 100 / _settings.Speed : null);
 

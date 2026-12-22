@@ -18,8 +18,6 @@ internal sealed class AppSettings
     public int Speed { get; set; } = 100;
     /// <summary>同じ行でカレットが左へ動くとき、GIFを左右反転する。</summary>
     public bool FlipOnLeft { get; set; } = true;
-    /// <summary>カレットが上へ動くときジャンプし、下へ動くときは落ちてくる。</summary>
-    public bool JumpOnVertical { get; set; } = true;
     public bool AppearEnabled { get; set; }
     /// <summary>カレットが現れるときのGIF(設定フォルダ内のファイル名)。</summary>
     public string? AppearGifFile { get; set; }

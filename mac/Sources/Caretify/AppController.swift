@@ -175,7 +175,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let speed = Double(settings.speed) / 100
         return MotionOptions(
             flip: settings.flipOnLeft,
-            jump: settings.jumpOnVertical,
+            jump: false,  // 上下のジャンプ/落下は一旦なし(CaretMotion には実装が残っている)
             appearMs: settings.appearEnabled ? appearAnimation.map { $0.totalMilliseconds / speed } : nil,
             disappearMs: settings.disappearEnabled ? disappearAnimation.map { $0.totalMilliseconds / speed } : nil)
     }
