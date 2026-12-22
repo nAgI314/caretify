@@ -12,12 +12,22 @@ final class AppSettings: Codable {
     var offsetY = 0
     var opacity = 100
     var speed = 100
+    /// 同じ行でカレットが左へ動くとき、GIFを左右反転する。
+    var flipOnLeft = true
+    /// カレットが上へ動くときジャンプし、下へ動くときは落ちてくる。
+    var jumpOnVertical = true
+    var appearEnabled = false
+    /// カレットが現れるときのGIF(設定フォルダ内のファイル名)。
+    var appearGifFile: String?
+    var disappearEnabled = false
+    var disappearGifFile: String?
     var hotkeyModifiers = UInt32(controlKey | optionKey)
     var hotkeyKey = UInt32(kVK_ANSI_G)
     var hotkeyLabel = "G"
 
     enum CodingKeys: String, CodingKey {
         case enabled, gifFile, scale, offsetX, offsetY, opacity, speed, hotkeyModifiers, hotkeyKey, hotkeyLabel
+        case flipOnLeft, jumpOnVertical, appearEnabled, appearGifFile, disappearEnabled, disappearGifFile
     }
 
     init() {}
@@ -31,6 +41,12 @@ final class AppSettings: Codable {
         offsetY = try c.decodeIfPresent(Int.self, forKey: .offsetY) ?? offsetY
         opacity = try c.decodeIfPresent(Int.self, forKey: .opacity) ?? opacity
         speed = try c.decodeIfPresent(Int.self, forKey: .speed) ?? speed
+        flipOnLeft = try c.decodeIfPresent(Bool.self, forKey: .flipOnLeft) ?? flipOnLeft
+        jumpOnVertical = try c.decodeIfPresent(Bool.self, forKey: .jumpOnVertical) ?? jumpOnVertical
+        appearEnabled = try c.decodeIfPresent(Bool.self, forKey: .appearEnabled) ?? appearEnabled
+        appearGifFile = try c.decodeIfPresent(String.self, forKey: .appearGifFile)
+        disappearEnabled = try c.decodeIfPresent(Bool.self, forKey: .disappearEnabled) ?? disappearEnabled
+        disappearGifFile = try c.decodeIfPresent(String.self, forKey: .disappearGifFile)
         hotkeyModifiers = try c.decodeIfPresent(UInt32.self, forKey: .hotkeyModifiers) ?? hotkeyModifiers
         hotkeyKey = try c.decodeIfPresent(UInt32.self, forKey: .hotkeyKey) ?? hotkeyKey
         hotkeyLabel = try c.decodeIfPresent(String.self, forKey: .hotkeyLabel) ?? hotkeyLabel
@@ -45,6 +61,14 @@ final class AppSettings: Codable {
         // 設定ファイル経由で設定フォルダの外を指さないようにする。
         if let name = gifFile { gifFile = (name as NSString).lastPathComponent }
         if gifFile?.isEmpty == true { gifFile = nil }
+        appearGifFile = Self.safeName(appearGifFile)
+        disappearGifFile = Self.safeName(disappearGifFile)
+    }
+
+    private static func safeName(_ name: String?) -> String? {
+        guard let name else { return nil }
+        let safe = (name as NSString).lastPathComponent
+        return safe.isEmpty ? nil : safe
     }
 
     var hotkeyDescription: String {
@@ -101,11 +125,17 @@ struct SettingsStore {
         return try Data(contentsOf: sample)
     }
 
-    /// 選ばれたGIFを設定フォルダへコピーし、保存名を返す。
-    func importGif(from source: URL) throws -> String {
+    /// 設定フォルダ内のGIFを読む。名前が nil や存在しないときは nil。
+    func optionalGifData(named name: String?) -> Data? {
+        guard let name else { return nil }
+        return try? Data(contentsOf: directory.appendingPathComponent(name))
+    }
+
+    /// 選ばれたGIFを設定フォルダへコピーし、保存名を返す。prefix は用途ごとの名前の頭。
+    func importGif(from source: URL, prefix: String = "cursor") throws -> String {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let stamp = Int(Date().timeIntervalSince1970 * 1000)
-        let name = "cursor-\(stamp).gif"
+        let name = "\(prefix)-\(stamp).gif"
         try FileManager.default.copyItem(at: source, to: directory.appendingPathComponent(name))
         return name
     }
@@ -113,8 +143,10 @@ struct SettingsStore {
     /// 使われなくなった取り込み済みGIFを消す。
     func removeUnused(keeping settings: AppSettings) {
         let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        for file in files where file.hasPrefix("cursor-") && file.hasSuffix(".gif") && file != settings.gifFile {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(file))
+        let used = [settings.gifFile, settings.appearGifFile, settings.disappearGifFile]
+        for file in files where file.hasSuffix(".gif") && !used.contains(file) {
+            let ours = ["cursor-", "appear-", "disappear-"].contains { file.hasPrefix($0) }
+            if ours { try? FileManager.default.removeItem(at: directory.appendingPathComponent(file)) }
         }
     }
 }

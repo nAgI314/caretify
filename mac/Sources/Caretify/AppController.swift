@@ -5,6 +5,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let store = SettingsStore(directory: SettingsStore.defaultDirectory)
     private let settings: AppSettings
     private var animation: GifAnimation
+    private var appearAnimation: GifAnimation?
+    private var disappearAnimation: GifAnimation?
+    private let motion = CaretMotion()
     private let overlay = OverlayWindow()
     private let tracker = CaretTracker()
     private let hotkey = Hotkey()
@@ -38,7 +41,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { _ in ScreenInfo.shared.refresh() }
 
-        overlay.setAnimation(animation)
+        appearAnimation = store.optionalGifData(named: settings.appearGifFile).flatMap { try? GifAnimation.load($0) }
+        disappearAnimation = store.optionalGifData(named: settings.disappearGifFile)
+            .flatMap { try? GifAnimation.load($0) }
         buildStatusItem()
 
         hotkey.pressed = { [weak self] in
@@ -122,6 +127,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 changed: { [weak self] in self?.queueSave() },
                 setEnabled: { [weak self] in self?.setEnabled($0) },
                 changeGif: { [weak self] in try self?.changeGif($0) },
+                changeExtraGif: { [weak self] in try self?.changeExtraGif($0, $1) },
+                hasExtraGif: { [weak self] kind in
+                    (kind == .appear ? self?.appearAnimation : self?.disappearAnimation) != nil
+                },
                 gifData: { [weak self] in
                     guard let self else { return nil }
                     return try? self.store.gifData(for: self.settings)
@@ -139,14 +148,36 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - 動作
 
     private func draw() {
-        guard let caret = tracker.current else {
+        let now = (ProcessInfo.processInfo.systemUptime - startTime) * 1000
+        let scene = motion.update(now: now, caret: tracker.current, options: motionOptions())
+        if scene.phase == .none {
             overlay.hide()
             return
         }
-        let bounds = Placement.compute(caret: caret, gif: animation.size, settings: settings)
-        let elapsed = (ProcessInfo.processInfo.systemUptime - startTime) * 1000
-        let frame = animation.frameIndex(at: elapsed * Double(settings.speed) / 100)
-        overlay.render(bounds: bounds, frame: frame, opacity: settings.opacity)
+
+        let target: GifAnimation
+        switch scene.phase {
+        case .appear: target = appearAnimation ?? animation
+        case .disappear: target = disappearAnimation ?? animation
+        default: target = animation
+        }
+        let speed = Double(settings.speed) / 100
+        // 出現と消失は1回だけ再生する。本体はループする。
+        let frame = target === animation
+            ? target.frameIndex(at: now * speed)
+            : target.frameIndexClamped(at: scene.elapsedMs * speed)
+        let bounds = Placement.compute(caret: scene.caret, gif: target.size, settings: settings)
+        overlay.render(animation: target, bounds: bounds, frame: frame, flipped: scene.flipped,
+                       opacity: settings.opacity)
+    }
+
+    private func motionOptions() -> MotionOptions {
+        let speed = Double(settings.speed) / 100
+        return MotionOptions(
+            flip: settings.flipOnLeft,
+            jump: settings.jumpOnVertical,
+            appearMs: settings.appearEnabled ? appearAnimation.map { $0.totalMilliseconds / speed } : nil,
+            disappearMs: settings.disappearEnabled ? disappearAnimation.map { $0.totalMilliseconds / speed } : nil)
     }
 
     private func setEnabled(_ enabled: Bool) {
@@ -161,6 +192,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func registerHotkey() {
         let ok = hotkey.register(modifiers: settings.hotkeyModifiers, key: settings.hotkeyKey)
         hotkeyWarningItem?.isHidden = ok
+    }
+
+    /// 出現・消失用のGIFを差し替える。nil で外す。読み込めない場合は元のままにして例外を投げる。
+    private func changeExtraGif(_ kind: ExtraKind, _ source: URL?) throws {
+        var name: String?
+        var loaded: GifAnimation?
+        if let source {
+            loaded = try GifAnimation.load(Data(contentsOf: source))  // 先に検証する
+            name = try store.importGif(from: source, prefix: kind == .appear ? "appear" : "disappear")
+        }
+        overlay.hide()
+        switch kind {
+        case .appear:
+            settings.appearGifFile = name
+            settings.appearEnabled = name != nil
+            appearAnimation = loaded
+        case .disappear:
+            settings.disappearGifFile = name
+            settings.disappearEnabled = name != nil
+            disappearAnimation = loaded
+        }
+        saveNow()
+        store.removeUnused(keeping: settings)
     }
 
     /// GIFを差し替える。読み込めない場合は元のままにして例外を投げる。
@@ -178,7 +232,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settings.gifFile = previous
             throw error
         }
-        overlay.setAnimation(animation)
+        overlay.hide()
         saveNow()
         store.removeUnused(keeping: settings)
         updateIcon()

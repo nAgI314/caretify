@@ -11,10 +11,9 @@ internal sealed class OverlayWindow : NativeWindow, IDisposable
     private const int ExTopmost = 0x8, ExTransparent = 0x20, ExToolWindow = 0x80, ExLayered = 0x80000,
         ExNoActivate = 0x08000000;
 
-    private readonly Dictionary<int, IntPtr> _bitmaps = [];
-    private GifAnimation? _animation;
+    private readonly Dictionary<(GifAnimation Animation, int Frame, bool Flipped), IntPtr> _bitmaps = [];
     private Size _bitmapSize;
-    private (Rectangle Bounds, int Frame, int Opacity)? _shown;
+    private (GifAnimation Animation, Rectangle Bounds, int Frame, bool Flipped, int Opacity)? _shown;
 
     public OverlayWindow()
     {
@@ -26,24 +25,25 @@ internal sealed class OverlayWindow : NativeWindow, IDisposable
         });
     }
 
-    public void SetAnimation(GifAnimation animation)
+    /// <summary>GIFを差し替えたり破棄したりする前に呼ぶ。作成済みの画像を捨てる。</summary>
+    public void Invalidate()
     {
         Hide();
         ClearCache();
-        _animation = animation;
     }
 
-    public void Render(Rectangle bounds, int frame, int opacity)
+    public void Render(GifAnimation animation, Rectangle bounds, int frame, bool flipped, int opacity)
     {
-        if (_animation is null || _shown == (bounds, frame, opacity)) return;
+        if (_shown == (animation, bounds, frame, flipped, opacity)) return;
 
         if (_bitmapSize != bounds.Size)
         {
             ClearCache();
             _bitmapSize = bounds.Size;
         }
-        if (!_bitmaps.TryGetValue(frame, out var bitmap))
-            _bitmaps[frame] = bitmap = CreateBitmap(_animation.Frame(frame), bounds.Size);
+        var key = (animation, frame, flipped);
+        if (!_bitmaps.TryGetValue(key, out var bitmap))
+            _bitmaps[key] = bitmap = CreateBitmap(animation.Frame(frame), bounds.Size, flipped);
 
         var screen = Native.GetDC(IntPtr.Zero);
         var memory = Native.CreateCompatibleDC(screen);
@@ -73,7 +73,7 @@ internal sealed class OverlayWindow : NativeWindow, IDisposable
             Native.SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x13);
             Native.ShowWindow(Handle, 8); // SW_SHOWNA
         }
-        _shown = (bounds, frame, opacity);
+        _shown = (animation, bounds, frame, flipped, opacity);
     }
 
     public void Hide()
@@ -83,9 +83,10 @@ internal sealed class OverlayWindow : NativeWindow, IDisposable
         _shown = null;
     }
 
-    private static IntPtr CreateBitmap(Bitmap frame, Size size)
+    private static IntPtr CreateBitmap(Bitmap frame, Size size, bool flipped)
     {
         using var scaled = GifAnimation.Resize(frame, size);
+        if (flipped) scaled.RotateFlip(RotateFlipType.RotateNoneFlipX);
         var header = new Native.BITMAPINFOHEADER
         {
             biSize = Marshal.SizeOf<Native.BITMAPINFOHEADER>(),

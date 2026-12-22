@@ -4,10 +4,14 @@ using Caretify.Overlay;
 
 namespace Caretify.Settings;
 
+internal enum ExtraKind { Appear, Disappear }
+
 internal sealed record SettingsActions(
     Action Changed,
     Action<bool> SetEnabled,
     Action<string?> ChangeGif,
+    Action<ExtraKind, string?> ChangeExtraGif,
+    Func<ExtraKind, bool> HasExtraGif,
     Func<GifAnimation> Animation,
     Action SuspendHotkey,
     Func<bool> ResumeHotkey);
@@ -55,6 +59,13 @@ internal sealed class SettingsForm : Form
         AddSlider("不透明度", 10, 100, settings.Opacity, v => settings.Opacity = v, v => $"{v}%");
         AddSlider("再生速度", 25, 400, settings.Speed, v => settings.Speed = v, v => $"{v}%");
 
+        AddWide(MakeCheck("同じ行で左へ動くとき、左右反転する", settings.FlipOnLeft, v => settings.FlipOnLeft = v));
+        AddWide(MakeCheck("上へ動くときジャンプし、下へ動くときは落ちてくる", settings.JumpOnVertical,
+            v => settings.JumpOnVertical = v));
+        AddExtra("出てくるときのGIF", ExtraKind.Appear, () => settings.AppearEnabled, v => settings.AppearEnabled = v);
+        AddExtra("消えるときのGIF", ExtraKind.Disappear, () => settings.DisappearEnabled,
+            v => settings.DisappearEnabled = v);
+
         _hotkey.Text = Describe(settings.HotkeyModifiers, settings.HotkeyKey);
         _hotkey.Enter += (_, _) => _actions.SuspendHotkey();
         _hotkey.Leave += (_, _) => _actions.ResumeHotkey();
@@ -79,6 +90,57 @@ internal sealed class SettingsForm : Form
     {
         _actions.ResumeHotkey();
         base.OnFormClosed(e);
+    }
+
+    private CheckBox MakeCheck(string text, bool value, Action<bool> apply)
+    {
+        var box = new CheckBox { Text = text, AutoSize = true, Checked = value };
+        box.CheckedChanged += (_, _) =>
+        {
+            apply(box.Checked);
+            _actions.Changed();
+        };
+        return box;
+    }
+
+    /// <summary>出現・消失用のGIFの行: ON/OFF、選ぶ、外す。GIFを選ぶと自動でONになる。</summary>
+    private void AddExtra(string title, ExtraKind kind, Func<bool> isEnabled, Action<bool> setEnabled)
+    {
+        var check = MakeCheck(title, isEnabled(), setEnabled);
+        var status = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
+        void Refresh()
+        {
+            var has = _actions.HasExtraGif(kind);
+            status.Text = has ? "" : "(GIF未設定)";
+            if (check.Checked != isEnabled()) check.Checked = isEnabled();
+        }
+        var choose = new Button { Text = "選ぶ...", AutoSize = true };
+        choose.Click += (_, _) =>
+        {
+            using var dialog = new OpenFileDialog { Filter = "GIF画像 (*.gif)|*.gif", Title = title };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            TryExtra(kind, dialog.FileName);
+            Refresh();
+        };
+        var clear = new Button { Text = "外す", AutoSize = true };
+        clear.Click += (_, _) =>
+        {
+            TryExtra(kind, null);
+            Refresh();
+        };
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
+        row.Controls.AddRange([check, choose, clear, status]);
+        AddWide(row);
+        Refresh();
+    }
+
+    private void TryExtra(ExtraKind kind, string? path)
+    {
+        try { _actions.ChangeExtraGif(kind, path); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, e.Message, "Caretify", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void AddWide(Control control)

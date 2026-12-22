@@ -34,6 +34,11 @@ final class GifAnimation {
         return delays.count - 1
     }
 
+    /// ループせず、最後のコマで止まる版。1回だけ再生する演出に使う。
+    func frameIndexClamped(at milliseconds: Double) -> Int {
+        milliseconds >= totalMilliseconds ? delays.count - 1 : frameIndex(at: max(0, milliseconds))
+    }
+
     static func load(_ data: Data) throws -> GifAnimation {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
             throw GifError.invalid("画像として読み込めません。")
