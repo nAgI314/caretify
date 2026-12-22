@@ -4,10 +4,14 @@ using Caretify.Overlay;
 
 namespace Caretify.Settings;
 
+internal enum ExtraKind { Appear, Disappear }
+
 internal sealed record SettingsActions(
     Action Changed,
     Action<bool> SetEnabled,
     Action<string?> ChangeGif,
+    Action<ExtraKind, string?> ChangeExtraGif,
+    Func<ExtraKind, bool> HasExtraGif,
     Func<GifAnimation> Animation,
     Action SuspendHotkey,
     Func<bool> ResumeHotkey);
@@ -49,11 +53,16 @@ internal sealed class SettingsForm : Form
         AddWide(buttons);
 
         AddSlider("倍率(行の高さ比)", 5, 100, (int)Math.Round(settings.Scale * 10),
-            v => settings.Scale = v / 10.0, v => $"{v / 10.0:0.0}倍");
-        AddSlider("横の位置", -300, 300, settings.OffsetX, v => settings.OffsetX = v, v => $"{v}%");
-        AddSlider("縦の位置", -300, 300, settings.OffsetY, v => settings.OffsetY = v, v => $"{v}%");
-        AddSlider("不透明度", 10, 100, settings.Opacity, v => settings.Opacity = v, v => $"{v}%");
-        AddSlider("再生速度", 25, 400, settings.Speed, v => settings.Speed = v, v => $"{v}%");
+            v => settings.Scale = v / 10.0, divisor: 10, suffix: "倍");
+        AddSlider("横の位置", -300, 300, settings.OffsetX, v => settings.OffsetX = v);
+        AddSlider("縦の位置", -300, 300, settings.OffsetY, v => settings.OffsetY = v);
+        AddSlider("不透明度", 10, 100, settings.Opacity, v => settings.Opacity = v);
+        AddSlider("再生速度", 25, 400, settings.Speed, v => settings.Speed = v);
+
+        AddWide(MakeCheck("同じ行で左へ動くとき、左右反転する", settings.FlipOnLeft, v => settings.FlipOnLeft = v));
+        AddExtra("出てくるときのGIF", ExtraKind.Appear, () => settings.AppearEnabled, v => settings.AppearEnabled = v);
+        AddExtra("消えるときのGIF", ExtraKind.Disappear, () => settings.DisappearEnabled,
+            v => settings.DisappearEnabled = v);
 
         _hotkey.Text = Describe(settings.HotkeyModifiers, settings.HotkeyKey);
         _hotkey.Enter += (_, _) => _actions.SuspendHotkey();
@@ -81,6 +90,57 @@ internal sealed class SettingsForm : Form
         base.OnFormClosed(e);
     }
 
+    private CheckBox MakeCheck(string text, bool value, Action<bool> apply)
+    {
+        var box = new CheckBox { Text = text, AutoSize = true, Checked = value };
+        box.CheckedChanged += (_, _) =>
+        {
+            apply(box.Checked);
+            _actions.Changed();
+        };
+        return box;
+    }
+
+    /// <summary>出現・消失用のGIFの行: ON/OFF、選ぶ、外す。GIFを選ぶと自動でONになる。</summary>
+    private void AddExtra(string title, ExtraKind kind, Func<bool> isEnabled, Action<bool> setEnabled)
+    {
+        var check = MakeCheck(title, isEnabled(), setEnabled);
+        var status = new Label { AutoSize = true, Anchor = AnchorStyles.Left };
+        void Refresh()
+        {
+            var has = _actions.HasExtraGif(kind);
+            status.Text = has ? "" : "(GIF未設定)";
+            if (check.Checked != isEnabled()) check.Checked = isEnabled();
+        }
+        var choose = new Button { Text = "選ぶ...", AutoSize = true };
+        choose.Click += (_, _) =>
+        {
+            using var dialog = new OpenFileDialog { Filter = "GIF画像 (*.gif)|*.gif", Title = title };
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            TryExtra(kind, dialog.FileName);
+            Refresh();
+        };
+        var clear = new Button { Text = "外す", AutoSize = true };
+        clear.Click += (_, _) =>
+        {
+            TryExtra(kind, null);
+            Refresh();
+        };
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
+        row.Controls.AddRange([check, choose, clear, status]);
+        AddWide(row);
+        Refresh();
+    }
+
+    private void TryExtra(ExtraKind kind, string? path)
+    {
+        try { _actions.ChangeExtraGif(kind, path); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, e.Message, "Caretify", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
     private void AddWide(Control control)
     {
         var row = _table.RowCount++;
@@ -96,20 +156,43 @@ internal sealed class SettingsForm : Form
         if (value is not null) _table.Controls.Add(value, 2, row);
     }
 
-    private void AddSlider(string title, int min, int max, int current, Action<int> apply, Func<int, string> format)
+    /// <summary>スライダーと数値入力欄を連動させる。値はスライダーの単位(整数)で扱い、表示は divisor で割る。</summary>
+    private void AddSlider(string title, int min, int max, int current, Action<int> apply,
+        int divisor = 1, string suffix = "%")
     {
         var slider = new TrackBar
         {
             Minimum = min, Maximum = max, Value = Math.Clamp(current, min, max), TickStyle = TickStyle.None,
             Width = 260, AutoSize = false, Height = 32,
         };
-        var value = new Label { Text = format(slider.Value), AutoSize = true, Anchor = AnchorStyles.Left };
+        var number = new NumericUpDown
+        {
+            Minimum = (decimal)min / divisor, Maximum = (decimal)max / divisor,
+            DecimalPlaces = divisor == 10 ? 1 : 0, Increment = 1m / divisor,
+            Value = (decimal)slider.Value / divisor, Width = 64,
+        };
+        var syncing = false;
         slider.ValueChanged += (_, _) =>
         {
             apply(slider.Value);
-            value.Text = format(slider.Value);
+            if (!syncing)
+            {
+                syncing = true;
+                number.Value = (decimal)slider.Value / divisor;
+                syncing = false;
+            }
             _actions.Changed();
         };
+        number.ValueChanged += (_, _) =>
+        {
+            if (syncing) return;
+            syncing = true;
+            slider.Value = Math.Clamp((int)Math.Round(number.Value * divisor), min, max);
+            syncing = false;
+        };
+        var unit = new Label { Text = suffix, AutoSize = true, Anchor = AnchorStyles.Left };
+        var value = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty, WrapContents = false };
+        value.Controls.AddRange([number, unit]);
         AddRow(title, slider, value);
     }
 

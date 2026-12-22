@@ -16,6 +16,13 @@ internal sealed class AppSettings
     public int OffsetY { get; set; }
     public int Opacity { get; set; } = 100;
     public int Speed { get; set; } = 100;
+    /// <summary>同じ行でカレットが左へ動くとき、GIFを左右反転する。</summary>
+    public bool FlipOnLeft { get; set; } = true;
+    public bool AppearEnabled { get; set; }
+    /// <summary>カレットが現れるときのGIF(設定フォルダ内のファイル名)。</summary>
+    public string? AppearGifFile { get; set; }
+    public bool DisappearEnabled { get; set; }
+    public string? DisappearGifFile { get; set; }
     public uint HotkeyModifiers { get; set; } = ModControl | ModAlt;
     public Keys HotkeyKey { get; set; } = Keys.G;
 
@@ -29,6 +36,14 @@ internal sealed class AppSettings
         // 設定ファイル経由で設定フォルダの外を指さないようにする。
         if (GifFile is not null) GifFile = Path.GetFileName(GifFile);
         if (string.IsNullOrEmpty(GifFile)) GifFile = null;
+        AppearGifFile = SafeName(AppearGifFile);
+        DisappearGifFile = SafeName(DisappearGifFile);
+    }
+
+    private static string? SafeName(string? name)
+    {
+        var safe = name is null ? null : Path.GetFileName(name);
+        return string.IsNullOrEmpty(safe) ? null : safe;
     }
 }
 
@@ -75,11 +90,17 @@ internal sealed class SettingsStore(string directory)
                ?? throw new InvalidOperationException("同梱のGIFがありません。");
     }
 
-    /// <summary>選ばれたGIFを設定フォルダへコピーし、保存名を返す。</summary>
-    public string Import(string source)
+    /// <summary>設定フォルダ内のGIFを開く。名前が null や存在しないときは null。</summary>
+    public Stream? OpenOptional(string? name) =>
+        name is not null && File.Exists(Path.Combine(directory, name))
+            ? File.OpenRead(Path.Combine(directory, name))
+            : null;
+
+    /// <summary>選ばれたGIFを設定フォルダへコピーし、保存名を返す。prefix は用途ごとの名前の頭。</summary>
+    public string Import(string source, string prefix = "cursor")
     {
         Directory.CreateDirectory(directory);
-        var name = $"cursor-{DateTime.UtcNow:yyyyMMddHHmmssfff}.gif";
+        var name = $"{prefix}-{DateTime.UtcNow:yyyyMMddHHmmssfff}.gif";
         File.Copy(source, Path.Combine(directory, name), overwrite: true);
         return name;
     }
@@ -88,8 +109,12 @@ internal sealed class SettingsStore(string directory)
     public void RemoveUnused(AppSettings settings)
     {
         if (!Directory.Exists(directory)) return;
-        foreach (var path in Directory.GetFiles(directory, "cursor-*.gif"))
-            if (Path.GetFileName(path) != settings.GifFile)
-                File.Delete(path);
+        var used = new HashSet<string?> { settings.GifFile, settings.AppearGifFile, settings.DisappearGifFile };
+        foreach (var path in Directory.GetFiles(directory, "*-*.gif"))
+        {
+            var name = Path.GetFileName(path);
+            var ours = name.StartsWith("cursor-") || name.StartsWith("appear-") || name.StartsWith("disappear-");
+            if (ours && !used.Contains(name)) File.Delete(path);
+        }
     }
 }

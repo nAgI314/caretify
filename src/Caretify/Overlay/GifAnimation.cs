@@ -37,6 +37,10 @@ internal sealed class GifAnimation : IDisposable
         return _delays.Length - 1;
     }
 
+    /// <summary>ループせず、最後のコマで止まる版。1回だけ再生する演出に使う。</summary>
+    public int FrameIndexAtClamped(double milliseconds) =>
+        milliseconds >= TotalMilliseconds ? _delays.Length - 1 : FrameIndexAt(Math.Max(0, milliseconds));
+
     public static GifAnimation Load(Stream stream)
     {
         Image image;

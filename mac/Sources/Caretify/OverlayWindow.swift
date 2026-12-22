@@ -2,11 +2,16 @@ import AppKit
 
 private final class OverlayView: NSView {
     var image: CGImage?
+    var mirrored = false
 
     override func draw(_ dirtyRect: NSRect) {
         guard let image, let context = NSGraphicsContext.current?.cgContext else { return }
         context.clear(bounds)
         context.interpolationQuality = .high
+        if mirrored {
+            context.translateBy(x: bounds.width, y: 0)
+            context.scaleBy(x: -1, y: 1)
+        }
         context.draw(image, in: bounds)
     }
 }
@@ -15,8 +20,7 @@ private final class OverlayView: NSView {
 final class OverlayWindow {
     private let window: NSWindow
     private let view = OverlayView()
-    private var shown: (bounds: CGRect, frame: Int, opacity: Int)?
-    private var animation: GifAnimation?
+    private var shown: (animation: GifAnimation, bounds: CGRect, frame: Int, flipped: Bool, opacity: Int)?
 
     init() {
         window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
@@ -30,24 +34,21 @@ final class OverlayWindow {
         window.contentView = view
     }
 
-    func setAnimation(_ animation: GifAnimation) {
-        hide()
-        self.animation = animation
-    }
-
     /// bounds は左上原点の画面座標。
-    func render(bounds: CGRect, frame: Int, opacity: Int) {
-        guard let animation, frame < animation.frames.count else { return }
-        if let shown, shown.bounds == bounds, shown.frame == frame, shown.opacity == opacity { return }
+    func render(animation: GifAnimation, bounds: CGRect, frame: Int, flipped: Bool, opacity: Int) {
+        guard frame < animation.frames.count else { return }
+        if let shown, shown.animation === animation, shown.bounds == bounds, shown.frame == frame,
+           shown.flipped == flipped, shown.opacity == opacity { return }
 
         let cocoa = CGRect(x: bounds.minX, y: ScreenInfo.shared.primaryHeight - bounds.maxY,
                            width: bounds.width, height: bounds.height)
         if shown?.bounds != bounds { window.setFrame(cocoa, display: false) }
         view.image = animation.frames[frame]
+        view.mirrored = flipped
         view.needsDisplay = true
         window.alphaValue = CGFloat(opacity) / 100
         if shown == nil { window.orderFrontRegardless() }
-        shown = (bounds, frame, opacity)
+        shown = (animation, bounds, frame, flipped, opacity)
     }
 
     func hide() {
