@@ -1,0 +1,212 @@
+using System.Diagnostics;
+using System.Drawing.Imaging;
+using Caretify.Overlay;
+
+namespace Caretify.Settings;
+
+internal sealed record SettingsActions(
+    Action Changed,
+    Action<bool> SetEnabled,
+    Action<string?> ChangeGif,
+    Func<GifAnimation> Animation,
+    Action SuspendHotkey,
+    Func<bool> ResumeHotkey);
+
+internal sealed class SettingsForm : Form
+{
+    private readonly AppSettings _settings;
+    private readonly SettingsActions _actions;
+    private readonly CheckBox _enabled = new() { Text = "GIFを表示する", AutoSize = true };
+    private readonly TextBox _hotkey = new() { ReadOnly = true, Width = 260 };
+    private readonly TableLayoutPanel _table = new()
+    {
+        ColumnCount = 3, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12),
+    };
+
+    public SettingsForm(AppSettings settings, SettingsActions actions)
+    {
+        _settings = settings;
+        _actions = actions;
+
+        SuspendLayout();
+        Text = "Caretify 設定";
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+
+        AddWide(new Preview(settings, actions.Animation) { Size = new Size(460, 140) });
+
+        var choose = new Button { Text = "GIFを選ぶ...", AutoSize = true };
+        choose.Click += (_, _) => ChooseGif();
+        var sample = new Button { Text = "サンプルに戻す", AutoSize = true };
+        sample.Click += (_, _) => TryChangeGif(null);
+        var buttons = new FlowLayoutPanel { AutoSize = true, Margin = Padding.Empty };
+        buttons.Controls.AddRange([choose, sample]);
+        AddWide(buttons);
+
+        AddSlider("倍率(行の高さ比)", 5, 100, (int)Math.Round(settings.Scale * 10),
+            v => settings.Scale = v / 10.0, v => $"{v / 10.0:0.0}倍");
+        AddSlider("横の位置", -300, 300, settings.OffsetX, v => settings.OffsetX = v, v => $"{v}%");
+        AddSlider("縦の位置", -300, 300, settings.OffsetY, v => settings.OffsetY = v, v => $"{v}%");
+        AddSlider("不透明度", 10, 100, settings.Opacity, v => settings.Opacity = v, v => $"{v}%");
+        AddSlider("再生速度", 25, 400, settings.Speed, v => settings.Speed = v, v => $"{v}%");
+
+        _hotkey.Text = Describe(settings.HotkeyModifiers, settings.HotkeyKey);
+        _hotkey.Enter += (_, _) => _actions.SuspendHotkey();
+        _hotkey.Leave += (_, _) => _actions.ResumeHotkey();
+        _hotkey.KeyDown += CaptureHotkey;
+        AddRow("ON/OFFのキー", _hotkey, null);
+
+        _enabled.Checked = settings.Enabled;
+        _enabled.CheckedChanged += (_, _) =>
+        {
+            if (_enabled.Checked != _settings.Enabled) _actions.SetEnabled(_enabled.Checked);
+        };
+        AddWide(_enabled);
+
+        Controls.Add(_table);
+        ResumeLayout(performLayout: true);
+        ActiveControl = choose;
+    }
+
+    public void ReflectEnabled() => _enabled.Checked = _settings.Enabled;
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _actions.ResumeHotkey();
+        base.OnFormClosed(e);
+    }
+
+    private void AddWide(Control control)
+    {
+        var row = _table.RowCount++;
+        _table.Controls.Add(control, 0, row);
+        _table.SetColumnSpan(control, 3);
+    }
+
+    private void AddRow(string title, Control control, Control? value)
+    {
+        var row = _table.RowCount++;
+        _table.Controls.Add(new Label { Text = title, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row);
+        _table.Controls.Add(control, 1, row);
+        if (value is not null) _table.Controls.Add(value, 2, row);
+    }
+
+    private void AddSlider(string title, int min, int max, int current, Action<int> apply, Func<int, string> format)
+    {
+        var slider = new TrackBar
+        {
+            Minimum = min, Maximum = max, Value = Math.Clamp(current, min, max), TickStyle = TickStyle.None,
+            Width = 260, AutoSize = false, Height = 32,
+        };
+        var value = new Label { Text = format(slider.Value), AutoSize = true, Anchor = AnchorStyles.Left };
+        slider.ValueChanged += (_, _) =>
+        {
+            apply(slider.Value);
+            value.Text = format(slider.Value);
+            _actions.Changed();
+        };
+        AddRow(title, slider, value);
+    }
+
+    private void ChooseGif()
+    {
+        using var dialog = new OpenFileDialog { Filter = "GIF画像 (*.gif)|*.gif", Title = "GIFを選ぶ" };
+        if (dialog.ShowDialog(this) == DialogResult.OK) TryChangeGif(dialog.FileName);
+    }
+
+    private void TryChangeGif(string? path)
+    {
+        try { _actions.ChangeGif(path); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, e.Message, "Caretify", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void CaptureHotkey(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.Tab or Keys.Escape) return;
+        e.SuppressKeyPress = true;
+        if (e.KeyCode is Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.LWin or Keys.RWin) return;
+
+        uint modifiers = 0;
+        if (e.Control) modifiers |= AppSettings.ModControl;
+        if (e.Alt) modifiers |= AppSettings.ModAlt;
+        if (e.Shift) modifiers |= AppSettings.ModShift;
+        // 修飾キーなしや Shift だけだと通常の入力を奪ってしまう。
+        if ((modifiers & (AppSettings.ModControl | AppSettings.ModAlt)) == 0) return;
+
+        var previous = (_settings.HotkeyModifiers, _settings.HotkeyKey);
+        (_settings.HotkeyModifiers, _settings.HotkeyKey) = (modifiers, e.KeyCode);
+        if (_actions.ResumeHotkey())
+        {
+            _actions.Changed();
+        }
+        else
+        {
+            (_settings.HotkeyModifiers, _settings.HotkeyKey) = previous;
+            MessageBox.Show(this, "そのキーは他で使われているため登録できません。", "Caretify");
+        }
+        _actions.SuspendHotkey();
+        _hotkey.Text = Describe(_settings.HotkeyModifiers, _settings.HotkeyKey);
+    }
+
+    private static string Describe(uint modifiers, Keys key)
+    {
+        var parts = new List<string>();
+        if ((modifiers & AppSettings.ModControl) != 0) parts.Add("Ctrl");
+        if ((modifiers & AppSettings.ModAlt) != 0) parts.Add("Alt");
+        if ((modifiers & AppSettings.ModShift) != 0) parts.Add("Shift");
+        if ((modifiers & AppSettings.ModWin) != 0) parts.Add("Win");
+        parts.Add(key.ToString());
+        return string.Join(" + ", parts);
+    }
+
+    /// <summary>見本の文章とカレットの上に、現在の設定でGIFを描く。</summary>
+    private sealed class Preview : Control
+    {
+        private readonly AppSettings _settings;
+        private readonly Func<GifAnimation> _animation;
+        private readonly System.Windows.Forms.Timer _timer = new() { Interval = 30 };
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        public Preview(AppSettings settings, Func<GifAnimation> animation)
+        {
+            _settings = settings;
+            _animation = animation;
+            DoubleBuffered = true;
+            BackColor = Color.White;
+            _timer.Tick += (_, _) => Invalidate();
+            _timer.Start();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            const string text = "ここに文字を入力";
+            var size = TextRenderer.MeasureText(e.Graphics, text, Font, Size.Empty, TextFormatFlags.NoPadding);
+            var origin = new Point((Width - size.Width) / 2, (Height - size.Height) / 2);
+            TextRenderer.DrawText(e.Graphics, text, Font, origin, Color.Black, TextFormatFlags.NoPadding);
+            var caret = new Rectangle(origin.X + size.Width + 1, origin.Y, 2, size.Height);
+            e.Graphics.FillRectangle(Brushes.Black, caret);
+
+            var animation = _animation();
+            var bounds = Placement.Compute(caret, animation.Size, _settings);
+            var frame = animation.Frame(animation.FrameIndexAt(_clock.Elapsed.TotalMilliseconds * _settings.Speed / 100));
+            using var attributes = new ImageAttributes();
+            attributes.SetColorMatrix(new ColorMatrix { Matrix33 = _settings.Opacity / 100f });
+            e.Graphics.DrawImage(frame, bounds, 0, 0, frame.Width, frame.Height, GraphicsUnit.Pixel, attributes);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _timer.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+}
